@@ -34,5 +34,6 @@ export function sanitizePath(p: string): string {
   }
 
   // Safe to normalize once traversal segments are rejected
-  return path.normalize(p);
+  // posix: Drive paths use '/', path.normalize would emit '\' on Windows
+  return path.posix.normalize(p);
 }
