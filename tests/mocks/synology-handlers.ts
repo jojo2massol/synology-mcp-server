@@ -178,27 +178,38 @@ function handleGet(request: Request): Response {
     if (method === 'get') {
       const path = url.searchParams.get('path');
       if (path === '/mydrive/notfound') return synoError(408);
+      if (path === '/mydrive/dest') {
+        return ok({ ...FOLDER_FIXTURE, file_id: 'dir-dest', display_path: '/mydrive/dest' });
+      }
+      if (path === 'id:moved-001') {
+        return ok({
+          ...FILE_FIXTURE,
+          file_id: 'moved-001',
+          display_path: '/mydrive/dest/report.osheet',
+        });
+      }
       return ok({ ...FILE_FIXTURE, labels: [{ label_id: 'label-1', name: 'Important' }] });
     }
     if (method === 'search') {
       return ok({ total: 1, items: [FILE_FIXTURE] });
     }
-    if (method === 'download') {
-      const path = url.searchParams.get('path');
-      if (path === '/mydrive/notfound') {
-        return HttpResponse.json({ success: false, error: { code: 408 } });
-      }
-      const buf = Buffer.from('hello');
-      return new HttpResponse(buf, {
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'Content-Disposition': 'attachment; filename="report.osheet"',
-        },
-      });
-    }
     if (method === 'list_labels') {
       return ok({ labels: [LABEL_FIXTURE] });
     }
+  }
+
+  // --- SYNO.SynologyDrive.Tasks (background move/delete) ---
+  if (api === 'SYNO.SynologyDrive.Tasks' && method === 'get') {
+    const taskId = url.searchParams.get('task_id');
+    if (taskId === 'task-notfound') {
+      return ok({
+        status: 'finished',
+        progress: 100,
+        result: { errors: [{ code: 1003, message: 'No such node' }] },
+      });
+    }
+    const targets = taskId === 'task-move' ? [{ file_id: 'moved-001' }] : [];
+    return ok({ status: 'finished', progress: 100, result: { errors: [], targets } });
   }
 
   // --- SYNO.Office.Sheet.Snapshot ---
@@ -290,28 +301,47 @@ function handleGet(request: Request): Response {
 /**
  * Handles all POST requests to entry.cgi, routing by api + method query params.
  */
-function handlePost(request: Request): Response {
+async function handlePost(request: Request): Promise<Response> {
   const url = new URL(request.url);
+  // Form POSTs carry their params in the body (see BaseClient.request)
+  if (request.headers.get('content-type')?.includes('application/x-www-form-urlencoded')) {
+    for (const [k, v] of new URLSearchParams(await request.text())) url.searchParams.set(k, v);
+  }
   const api = url.searchParams.get('api');
   const method = url.searchParams.get('method');
 
   // --- SYNO.SynologyDrive.Files ---
   if (api === 'SYNO.SynologyDrive.Files') {
     if (method === 'upload') {
-      return ok({ file_id: 'new-file-001', path: '/mydrive/uploads/test.txt', name: 'test.txt' });
+      const form = await request.formData();
+      const path = form.get('path');
+      if (typeof path !== 'string' || form.get('type') !== 'file') return synoError(114);
+      return ok({ file_id: 'new-file-001', display_path: path, name: path.split('/').pop() });
     }
-    if (method === 'create_folder') {
-      return ok({ id: 'dir-new', path: '/mydrive/projects/new-folder' });
+    if (method === 'create' && url.searchParams.get('type') === 'folder') {
+      const path = url.searchParams.get('path');
+      return ok({ ...FOLDER_FIXTURE, file_id: 'dir-new', display_path: path });
     }
     if (method === 'move') {
-      const path = url.searchParams.get('path');
-      if (path === '/mydrive/notfound') return synoError(408);
-      return ok({ path: '/mydrive/dest/report.osheet' });
+      return ok({ async_task_id: 'task-move' });
+    }
+    if (method === 'download') {
+      // DSM 7.4 answers a bare HTTP 400 when files=[...] is missing or wrong
+      if (!url.searchParams.get('files')) return new HttpResponse(null, { status: 400 });
+      return new HttpResponse(Buffer.from('hello'), {
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'Content-Disposition': 'attachment; filename="report.osheet"',
+        },
+      });
+    }
+    if (method === 'update') {
+      const name = url.searchParams.get('name');
+      return ok({ ...FILE_FIXTURE, name, display_path: `/mydrive/dest/${name}` });
     }
     if (method === 'delete') {
-      const path = url.searchParams.get('path');
-      if (path === '/mydrive/notfound') return synoError(408);
-      return ok({});
+      const files = url.searchParams.get('files');
+      return ok({ async_task_id: files?.includes('notfound') ? 'task-notfound' : 'task-delete' });
     }
     if (method === 'add_label') return ok({});
   }

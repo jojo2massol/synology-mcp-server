@@ -82,9 +82,17 @@ export abstract class BaseClient {
     const sid = await this.authManager.getToken();
     // Send _sid via Cookie header (Synology supports format=cookie sessions)
     // so the session id never lands in URL access logs / Referer headers.
-    const url = this.buildUrl(endpoint, params);
+    // DSM 7.4 ignores query-string params on POST (error 101): without an explicit
+    // body, a POST sends its params as a form body.
+    const formPost = method === 'POST' && body === undefined;
+    const url = this.buildUrl(endpoint, formPost ? {} : params);
+    const payload = formPost
+      ? new URLSearchParams(
+          Object.entries(params).map(([k, v]): [string, string] => [k, String(v)]),
+        )
+      : body;
 
-    const raw = await withRetry(() => this.fetchWithTimeout(url, method, body, sid), {
+    const raw = await withRetry(() => this.fetchWithTimeout(url, method, payload, sid), {
       isRetryable: isRetryableError,
     });
 

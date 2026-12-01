@@ -93,6 +93,11 @@ const ERROR_MAP: Record<number, ErrorMapEntry> = {
     factory: (c) => new SynologyMcpError('SYNO_QUOTA_EXCEEDED', 'Disk quota exceeded', c),
     message: 'Disk quota exceeded',
   },
+  // SYNO.SynologyDrive.Files (DSM 7.4): "No such node"
+  1003: {
+    factory: (c) => new NotFoundError('File not found', c),
+    message: 'File not found',
+  },
 };
 
 /**

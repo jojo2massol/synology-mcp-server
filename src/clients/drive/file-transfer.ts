@@ -34,15 +34,16 @@ export interface UploadOpts {
  * Upload a file via multipart/form-data.
  * Decodes base64 content to Buffer and attaches as the `file` field.
  * api/method are placed in the query string per spec §7.1.
+ * DSM 7.4 wants the full target `path` (file name included) and `type=file`.
  */
 export async function upload(deps: TransferDeps, opts: UploadOpts): Promise<DriveUploadResult> {
   const sid = await deps.getToken();
   const buffer = Buffer.from(opts.content_base64, 'base64');
 
   const form = new FormData();
-  form.append('dest_folder_path', sanitizePath(opts.dest_folder_path));
+  form.append('path', sanitizePath(`${opts.dest_folder_path}/${opts.file_name}`));
+  form.append('type', 'file');
   form.append('conflict_action', opts.conflict_action);
-  form.append('_sid', sid);
   form.append('file', buffer, { filename: opts.file_name, contentType: opts.mime_type });
 
   const qs = new URLSearchParams({
@@ -53,7 +54,7 @@ export async function upload(deps: TransferDeps, opts: UploadOpts): Promise<Driv
   const url = `${deps.baseUrl}/webapi/entry.cgi?${qs.toString()}`;
   const init: Record<string, unknown> = {
     method: 'POST',
-    headers: form.getHeaders(),
+    headers: { ...form.getHeaders(), Cookie: `id=${sid}` },
     body: form.getBuffer(),
     signal: AbortSignal.timeout(60_000),
   };
@@ -86,7 +87,7 @@ export async function upload(deps: TransferDeps, opts: UploadOpts): Promise<Driv
   return {
     success: true,
     file_id: envelope.data.file_id,
-    file_path: envelope.data.path,
+    file_path: envelope.data.display_path,
     file_name: envelope.data.name,
   };
 }
@@ -94,19 +95,21 @@ export async function upload(deps: TransferDeps, opts: UploadOpts): Promise<Driv
 /**
  * Download a file and return its raw buffer plus metadata.
  * Uses direct fetch because the response is a binary stream, not JSON.
+ * DSM 7.4 wants files=["<path>"] in a POST form body (path= gives a bare HTTP 400).
  */
 export async function download(deps: TransferDeps, filePath: string): Promise<DriveDownloadResult> {
   const sid = await deps.getToken();
-  const qs = new URLSearchParams({
+  const body = new URLSearchParams({
     api: 'SYNO.SynologyDrive.Files',
     version: '2',
     method: 'download',
-    path: sanitizePath(filePath),
+    files: JSON.stringify([sanitizePath(filePath)]),
   });
-  const url = `${deps.baseUrl}/webapi/entry.cgi?${qs.toString()}`;
+  const url = `${deps.baseUrl}/webapi/entry.cgi`;
   const init: Record<string, unknown> = {
-    method: 'GET',
+    method: 'POST',
     headers: { Cookie: `id=${sid}` },
+    body,
     signal: AbortSignal.timeout(60_000),
   };
 
@@ -133,8 +136,15 @@ export async function download(deps: TransferDeps, filePath: string): Promise<Dr
   const buffer = Buffer.from(await response.arrayBuffer());
   const disposition = response.headers.get('content-disposition') ?? '';
   const fnMatch = /filename[^;=\n]*=(?:(['"])(?<q>[^'"]*)\1|(?<bare>[^;\n]*))/i.exec(disposition);
-  const filename =
+  const rawName =
     fnMatch?.groups?.['q'] ?? fnMatch?.groups?.['bare'] ?? filePath.split('/').pop() ?? 'download';
+  // Drive percent-encodes the name ("a%20%C3%A9.txt")
+  let filename = rawName;
+  try {
+    filename = decodeURIComponent(rawName);
+  } catch {
+    // not percent-encoded: keep as is
+  }
 
   return { buffer, filename, mimeType: contentType };
 }

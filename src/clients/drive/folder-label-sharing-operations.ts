@@ -4,10 +4,10 @@
  */
 
 import { sanitizePath } from '../../utils/path-guard.js';
-import type { RequestOptions } from '../base-client.js';
+import { getEntry, waitTask, type RequestFn } from './drive-tasks.js';
+import type { SynoDriveFile } from '../../types/synology-types.js';
 import type {
-  SynoDriveFolderResponse,
-  SynoDriveMoveResponse,
+  SynoDriveAsyncResponse,
   SynoDriveLabelListResponse,
   SynoDriveSharingResponse,
 } from './raw-response-types.js';
@@ -17,8 +17,6 @@ import type {
   DriveLabel,
   DriveSharingLinkResult,
 } from './drive-types.js';
-
-type RequestFn = <T>(options: RequestOptions) => Promise<T>;
 
 /** Options for createFolder */
 export interface CreateFolderOpts {
@@ -43,62 +41,90 @@ export interface SharingLinkOpts {
   expire_days?: number | undefined;
 }
 
-/** Create a new folder in Drive. */
+/** Create a new folder in Drive (DSM 7.4: method=create, type=folder). */
 export async function createFolder(
   request: RequestFn,
   opts: CreateFolderOpts,
 ): Promise<DriveFolderResult> {
-  const raw = await request<SynoDriveFolderResponse>({
+  const parent = sanitizePath(opts.folder_path);
+  // Drive always creates missing parents: check the parent when the caller did not allow it
+  if (!opts.force_parent) await getEntry(request, parent);
+  const raw = await request<SynoDriveFile>({
     endpoint: '/webapi/entry.cgi',
     method: 'POST',
     params: {
       api: 'SYNO.SynologyDrive.Files',
       version: 2,
-      method: 'create_folder',
-      folder_path: sanitizePath(opts.folder_path),
-      name: opts.name,
-      force_parent: opts.force_parent,
+      method: 'create',
+      path: sanitizePath(`${parent}/${opts.name}`),
+      type: 'folder',
     },
   });
-  return { success: true, folder_id: raw.id, folder_path: raw.path };
+  return { success: true, folder_id: raw.file_id, folder_path: raw.display_path };
 }
 
-/** Move or rename a file/folder. */
+/**
+ * Move and/or rename a file/folder. Paths or "id:<file_id>" are accepted.
+ * DSM 7.4 moves with files=[...] + to_parent_folder as a background task, and renames with update.
+ */
 export async function move(request: RequestFn, opts: MoveOpts): Promise<DriveMoveResult> {
-  const params: Record<string, string | number | boolean> = {
-    api: 'SYNO.SynologyDrive.Files',
-    version: 2,
-    method: 'move',
-    path: sanitizePath(opts.path),
-    dest_folder_path: sanitizePath(opts.dest_folder_path),
-    conflict_action: opts.conflict_action,
-  };
-  if (opts.new_name !== undefined) params['new_name'] = opts.new_name;
+  const src = await getEntry(request, sanitizePath(opts.path));
+  const dest = await getEntry(request, sanitizePath(opts.dest_folder_path));
+  let fileId = src.file_id;
 
-  const raw = await request<SynoDriveMoveResponse>({
-    endpoint: '/webapi/entry.cgi',
-    method: 'POST',
-    params,
-  });
-  return { dry_run: false, success: true, new_path: raw.path };
+  // Drive fails a move into the current parent, so a plain rename skips it
+  if (src.parent_id !== dest.file_id) {
+    const { async_task_id } = await request<SynoDriveAsyncResponse>({
+      endpoint: '/webapi/entry.cgi',
+      method: 'POST',
+      params: {
+        api: 'SYNO.SynologyDrive.Files',
+        version: 2,
+        method: 'move',
+        files: JSON.stringify([`id:${src.file_id}`]),
+        to_parent_folder: `id:${dest.file_id}`,
+        conflict_action: opts.conflict_action,
+      },
+    });
+    const result = await waitTask(request, async_task_id);
+    // The moved entry can get a new file_id
+    fileId = result.targets?.[0]?.file_id ?? fileId;
+  }
+
+  const moved =
+    opts.new_name === undefined
+      ? await getEntry(request, `id:${fileId}`)
+      : await request<SynoDriveFile>({
+          endpoint: '/webapi/entry.cgi',
+          method: 'POST',
+          params: {
+            api: 'SYNO.SynologyDrive.Files',
+            version: 2,
+            method: 'update',
+            path: `id:${fileId}`,
+            name: opts.new_name,
+          },
+        });
+  return { dry_run: false, success: true, new_path: moved.display_path };
 }
 
-/** Delete a file or folder (trash or permanent). */
+/** Delete a file or folder (trash or permanent). Paths or "id:<file_id>" are accepted. */
 export async function deleteFile(
   request: RequestFn,
   opts: { path: string; permanent: boolean },
 ): Promise<{ success: boolean }> {
-  await request<Record<string, never>>({
+  const { async_task_id } = await request<SynoDriveAsyncResponse>({
     endpoint: '/webapi/entry.cgi',
     method: 'POST',
     params: {
       api: 'SYNO.SynologyDrive.Files',
       version: 2,
       method: 'delete',
-      path: sanitizePath(opts.path),
+      files: JSON.stringify([sanitizePath(opts.path)]),
       permanent: opts.permanent,
     },
   });
+  await waitTask(request, async_task_id);
   return { success: true };
 }
 

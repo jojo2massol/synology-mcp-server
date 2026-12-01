@@ -19,6 +19,8 @@ export interface SynoDriveFile {
   file_id: string;
   /** Display name (basename only) */
   name: string;
+  /** file_id of the parent folder */
+  parent_id?: string;
   /** Path relative to the user team folder root, e.g. "/Reports/Q1.xlsx" */
   path: string;
   /** Full virtual path including team folder root, e.g. "/mydrive/Reports/Q1.xlsx" */

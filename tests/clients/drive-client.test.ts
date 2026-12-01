@@ -72,6 +72,20 @@ describe('DriveClient.upload', () => {
     expect(result.success).toBe(true);
     expect(result.file_id).toBe('new-file-001');
     expect(result.file_name).toBe('test.txt');
+    expect(result.file_path).toBe('/mydrive/uploads/test.txt');
+  });
+
+  it('refuses a missing destination folder', async () => {
+    const client = createTestDriveClient();
+    await expect(
+      client.upload({
+        dest_folder_path: '/mydrive/notfound',
+        file_name: 'x.txt',
+        content_base64: 'eA==',
+        mime_type: 'text/plain',
+        conflict_action: 'version',
+      }),
+    ).rejects.toThrow(NotFoundError);
   });
 });
 
@@ -125,6 +139,14 @@ describe('DriveClient.createFolder', () => {
     });
     expect(result.success).toBe(true);
     expect(result.folder_id).toBe('dir-new');
+    expect(result.folder_path).toBe('/mydrive/projects/new-folder');
+  });
+
+  it('refuses a missing parent unless force_parent', async () => {
+    const client = createTestDriveClient();
+    await expect(
+      client.createFolder({ folder_path: '/mydrive/notfound', name: 'x', force_parent: false }),
+    ).rejects.toThrow(NotFoundError);
   });
 });
 
@@ -139,6 +161,17 @@ describe('DriveClient.move', () => {
     expect(result.success).toBe(true);
     expect(result.new_path).toBe('/mydrive/dest/report.osheet');
     expect(result.dry_run).toBe(false);
+  });
+
+  it('renames after the move when new_name is given', async () => {
+    const client = createTestDriveClient();
+    const result = await client.move({
+      path: '/mydrive/report.osheet',
+      dest_folder_path: '/mydrive/dest',
+      new_name: 'renamed.osheet',
+      conflict_action: 'autorename',
+    });
+    expect(result.new_path).toBe('/mydrive/dest/renamed.osheet');
   });
 
   it('throws NotFoundError for missing source', async () => {

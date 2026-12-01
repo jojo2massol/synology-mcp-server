@@ -91,12 +91,16 @@ export class DriveClient extends BaseClient {
   // ---------------------------------------------------------------------------
 
   /** Upload a file from base64-encoded content via multipart/form-data. */
-  upload(opts: transfer.UploadOpts): Promise<DriveUploadResult> {
+  async upload(opts: transfer.UploadOpts): Promise<DriveUploadResult> {
+    // Drive silently creates a missing destination: refuse it, a typo would leave a stray folder
+    await this.getFileInfo(opts.dest_folder_path);
     return transfer.upload(this.transferDeps, opts);
   }
 
   /** Download a file and return its raw buffer plus filename and MIME type. */
-  download(filePath: string): Promise<DriveDownloadResult> {
+  async download(filePath: string): Promise<DriveDownloadResult> {
+    // A missing file gives a bare HTTP 400: check first to report NOT_FOUND
+    await this.getFileInfo(filePath);
     return transfer.download(this.transferDeps, filePath);
   }
 

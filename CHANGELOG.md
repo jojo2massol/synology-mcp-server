@@ -14,6 +14,20 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
   with `userConfig` prompts replacing manual env-var editing for `SYNO_HOST`, `SYNO_USERNAME`,
   `SYNO_PASSWORD` (secure-store), `SYNO_HTTPS`, `SYNO_IGNORE_CERT`, `LOG_LEVEL`.
 
+### Fixed
+- POST requests without an explicit body now send their params as a form body: DSM 7.4 ignores
+  query-string params on POST and answered error 101 to every Drive write tool.
+- Drive tools use the DSM 7.4 `SYNO.SynologyDrive.Files` parameters: `drive_create_folder`
+  (`create` + `type=folder`), `drive_move_file` (`files` + `to_parent_folder` as a background task,
+  rename through `update`), `drive_delete_file` (`files`, background task), `drive_upload_file`
+  (`path` with the file name + `type=file`), `drive_download_file` (`files` in a POST body; the
+  percent-encoded file name is decoded).
+- `drive_create_folder` without `force_parent` and `drive_upload_file` refuse a missing parent folder
+  (Drive would create it silently); `drive_download_file` reports `NOT_FOUND` for a missing file
+  instead of a bare HTTP 400. Drive error 1003 ("No such node") maps to `NOT_FOUND`.
+- `sanitizePath` normalizes with `path.posix`: on Windows `path.normalize` turned Drive paths into
+  backslash paths.
+
 ---
 
 ## [0.5.0] - 2026-05-22

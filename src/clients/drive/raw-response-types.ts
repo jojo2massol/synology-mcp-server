@@ -11,22 +11,27 @@ export interface SynoDriveLabel {
   color: 'gray' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple';
 }
 
-/** Raw response for upload */
+/** Raw response for upload (a Drive file entry) */
 export interface SynoDriveUploadResponse {
   file_id: string;
-  path: string;
+  /** Full path, e.g. "/mydrive/uploads/test.txt" */
+  display_path: string;
   name: string;
 }
 
-/** Raw response for create_folder */
-export interface SynoDriveFolderResponse {
-  id: string;
-  path: string;
+/** Raw response of move/delete: they run as background tasks */
+export interface SynoDriveAsyncResponse {
+  async_task_id: string;
 }
 
-/** Raw response for move */
-export interface SynoDriveMoveResponse {
-  path: string;
+/** Raw SYNO.SynologyDrive.Tasks get response (DSM 7.4) */
+export interface SynoDriveTaskResponse {
+  status: string;
+  progress: number;
+  result?: {
+    errors?: Array<{ code: number; message: string }>;
+    targets?: Array<{ file_id: string }>;
+  };
 }
 
 /** Raw response for sharing link creation */
